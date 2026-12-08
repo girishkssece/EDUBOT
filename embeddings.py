@@ -7,16 +7,6 @@ import os
 
 IS_CLOUD = os.environ.get("RENDER") is not None
 
-if not IS_CLOUD:
-    # Use high quality embeddings on localhost
-    try:
-        from langchain_community.embeddings import HuggingFaceEmbeddings
-        USE_HF = True
-    except:
-        USE_HF = False
-else:
-    USE_HF = False
-
 class LightweightEmbeddings(Embeddings):
     def __init__(self, dim=384):
         self.dim = dim
@@ -38,14 +28,28 @@ class LightweightEmbeddings(Embeddings):
         return self._embed(text)
 
 def create_vectorstore(chunks):
-    if USE_HF:
-        embeddings = HuggingFaceEmbeddings(
-            model_name="all-MiniLM-L6-v2",
-            model_kwargs={"device": "cpu"},
-            encode_kwargs={"normalize_embeddings": True}
-        )
-    else:
-        embeddings = LightweightEmbeddings()
+    pinecone_key = os.environ.get("PINECONE_API_KEY")
     
-    vectorstore = FAISS.from_documents(chunks, embeddings)
-    return vectorstore
+    if pinecone_key:
+        try:
+            from pinecone import Pinecone
+            from langchain_pinecone import PineconeVectorStore
+            
+            pc = Pinecone(api_key=pinecone_key)
+            index = pc.Index("practice")
+            embeddings = LightweightEmbeddings()
+            
+            vectorstore = PineconeVectorStore.from_documents(
+                chunks,
+                embeddings,
+                index_name="practice",
+                pinecone_api_key=pinecone_key
+            )
+            print("✅ Using Pinecone!")
+            return vectorstore
+        except Exception as e:
+            print(f"Pinecone failed: {e}, falling back to FAISS")
+    
+    # Fallback to FAISS
+    embeddings = LightweightEmbeddings()
+    return FAISS.from_documents(chunks, embeddings)
